@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIGAP Agent — CIS-8004 metadata re-pin (TESTNET)</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; padding: 24px; line-height: 1.5; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.2rem; }
+  .net { display: inline-block; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: #b45309; color: #fff; font-size: 0.85rem; }
+  .card { border: 1px solid #8884; border-radius: 12px; padding: 16px; margin: 16px 0; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; word-break: break-all; }
+  .bad { color: #b91c1c; font-weight: 600; }
+  .good { color: #15803d; font-weight: 600; }
+  .warn { color: #b45309; font-weight: 600; }
+  button { font-size: 1rem; padding: 10px 18px; border-radius: 10px; border: 1px solid #8886; cursor: pointer; }
+  button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; font-weight: 700; }
+  button[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .status { min-height: 1.5em; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 4px 8px 4px 0; vertical-align: top; }
+  td.k { white-space: nowrap; font-weight: 600; width: 180px; }
+  a { color: #1d4ed8; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "@concordium/web-sdk": "https://esm.sh/@concordium/web-sdk@12.1.0",
+    "@concordium/browser-wallet-api-helpers": "https://esm.sh/@concordium/browser-wallet-api-helpers@3.3.0"
+  }
+}
+</script>
+</head>
+<body>
+<main>
+  <span class="net">CONCORDIUM TESTNET — no real funds</span>
+  <h1>SIGAP Agent — re-pin agent card metadata</h1>
+  <p>
+    This page submits exactly <strong>one</strong> transaction: a
+    <span class="mono">CIS-8004.setAgentURI</span> call that re-pins SIGAP Agent
+    (token&nbsp;1455) to the final agent card. The registry DApp that registered the agent
+    pinned its own metadata hash, so the card fails verification until this is fixed.
+    This page holds <strong>no keys</strong> and never asks for any — your wallet signs.
+  </p>
+
+  <div class="card">
+    <table>
+      <tr><td class="k">Contract</td><td class="mono">CIS-8004 Agent Registry, contract 12802.0 (testnet)</td></tr>
+      <tr><td class="k">Entrypoint</td><td class="mono">CIS-8004.setAgentURI</td></tr>
+      <tr><td class="k">Token</td><td class="mono">1455</td></tr>
+      <tr><td class="k">Agent URI (unchanged)</td><td class="mono">https://diqzhk.github.io/sigap-agent/agent-card/agent-card.json</td></tr>
+      <tr><td class="k">Hash pinned on-chain now</td><td class="mono bad">054fc81490ebbe3ff3028f1e5cd1d5555d580408325f0d2dfe8c462271a8529c</td></tr>
+      <tr><td class="k">Hash this TX will pin</td><td class="mono good">1e0bb3aef4e673a085547c19eab8c66bc09d65e1160d5dc8843ccf49eb3e2865</td></tr>
+      <tr><td class="k">Target hash = SHA-256 of</td><td>the 3,441 bytes served at the agent URI (re-verified live when this page was built)</td></tr>
+      <tr><td class="k">Owner (only signer)</td><td class="mono">4GXaQeTaqmTFC4aVstjsLidqWjNFS9qpRNADnCMnWjhCqK1fxV</td></tr>
+      <tr><td class="k">Amount / energy</td><td>0 CCD transferred · max 30,000 NRG execution energy. Your wallet shows the exact testnet fee before you confirm.</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Step 0 — page self-check</h3>
+    <p class="status" id="selfcheck">Loading the Concordium Web SDK…</p>
+    <p>
+      Before anything can be signed, this page rebuilds the contract call locally with the
+      official Web SDK and the registry module's own on-chain schema, and compares the
+      serialized parameter byte-for-byte with the payload produced by the Concordium Agent
+      Registry service (<span class="mono">build_set_agent_uri</span>). If they differ, the
+      sign button stays disabled.
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>Step 1 — connect your wallet</h3>
+    <p>
+      Use the <strong>Concordium Wallet for Web (testnet)</strong> — the same wallet that
+      registered the agent — with the owner account selected.
+    </p>
+    <button id="connectBtn" disabled>Connect wallet</button>
+    <p class="status" id="connectStatus">SDK not ready yet.</p>
+    <p>Connected account: <span class="mono" id="account">—</span></p>
+    <p>Wallet chain: <span class="mono" id="chain">—</span></p>
+  </div>
+
+  <div class="card">
+    <h3>Step 2 — sign &amp; submit (one signature)</h3>
+    <button id="signBtn" class="primary" disabled>Sign &amp; submit re-pin transaction</button>
+    <p class="status" id="signStatus">Connect the owner account first.</p>
+    <p id="txResult"></p>
+  </div>
+
+  <div class="card">
+    <h3>WalletConnect (mobile wallet)</h3>
+    <button disabled>Connect via WalletConnect — not enabled</button>
+    <p>
+      WalletConnect is <strong>not enabled</strong> on this page: it requires a WalletConnect
+      project ID, and none has been issued for this project. Use the browser wallet above —
+      it is the wallet that registered the agent.
+    </p>
+  </div>
+
+  <p>
+    After a successful submission this page polls the registry service until
+    <span class="mono">verify_agent_card</span> reports the card hash matching on-chain.
+    Full manual verification steps are in the README next to this page.
+  </p>
+</main>
+
+<script type="module">
+// ---------------------------------------------------------------------------
+// SIGAP Agent — CIS-8004 setAgentURI re-pin (Concordium TESTNET only)
+// All values below were produced/verified on 2026-12-07:
+//  - payload: MCP build_set_agent_uri (agent-registry-mcp.concordium.com)
+//  - parameter bytes: re-serialized locally with @concordium/web-sdk 12.1.0 and
+//    the module's embedded on-chain schema -> byte-identical to the MCP payload
+//  - card hash: SHA-256 of the live bytes at AGENT_URI (3,441 bytes)
+// See verify-payload.mjs + verification-output.txt in this folder.
+// ---------------------------------------------------------------------------
+
+const TESTNET_GENESIS = '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796';
+const CONTRACT_INDEX = 12802;
+const CONTRACT_SUBINDEX = 0;
+const RECEIVE_NAME = 'CIS-8004.setAgentURI';
+const TOKEN_ID = '1455';
+const AGENT_URI = 'https://diqzhk.github.io/sigap-agent/agent-card/agent-card.json';
+const TARGET_HASH_HEX = '1e0bb3aef4e673a085547c19eab8c66bc09d65e1160d5dc8843ccf49eb3e2865';
+const OWNER_ACCOUNT = '4GXaQeTaqmTFC4aVstjsLidqWjNFS9qpRNADnCMnWjhCqK1fxV';
+const MAX_ENERGY = 30000;
+const TOKEN_ADDRESS = 'JyP9XBxhxjtF2k6M7i4x7'; // CIS-2 token address of agent 1455 (for verify polling)
+const VERIFY_URL = 'https://agent-registry-mcp.concordium.com/v1/verify-agent-card/' + TOKEN_ADDRESS;
+const EXPLORER_TX = 'https://testnet.ccdscan.io/transaction/';
+
+// Exact parameter_json returned by build_set_agent_uri for this call.
+const PARAMETER_JSON = {
+  token_id: 'af05000000000000',
+  agent_uri: { Some: [AGENT_URI] },
+  metadata_hash: {
+    Some: [[30, 11, 179, 174, 244, 230, 115, 160, 133, 84, 124, 25, 234, 184, 198, 107, 192, 157, 101, 225, 22, 13, 93, 200, 132, 60, 207, 73, 235, 62, 40, 101]],
+  },
+};
+const EXPECTED_PARAMETER_HEX =
+  '08af05000000000000013f00000068747470733a2f2f6469717a686b2e6769746875622e696f2f73696761702d6167656e742f6167656e742d636172642f6167656e742d636172642e6a736f6e011e0bb3aef4e673a085547c19eab8c66bc09d65e1160d5dc8843ccf49eb3e2865';
+
+// Embedded schema of the CIS-8004 module (module ref
+// 0e57473715d1c2a364fa626b8783688db32b7fac9d0e2fc97043da91e1a7d3eb), extracted
+// from chain via getEmbeddedModuleSchema. The browser wallet REQUIRES this
+// schema: without it, it silently replaces the parameter with an empty one.
+const MODULE_SCHEMA_B64 = '//8DAQAAAAgAAABDSVMtODAwNAEEFAADAAAABQAAAGFkbWluCw0AAABjaXM4X2NvbnRyYWN0DAwAAABnZW5lc2lzX2hhc2gTIAAAAAIVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAhYAAAAYAAAAYWdlbnRCeUV4dGVybmFsUmVmZXJlbmNlBhQAAgAAABAAAABjb250cmFjdF9hZGRyZXNzDAQAAABraW5kFQEAAAAEAAAAQ2lzOAEBAAAAFAADAAAACQAAAG5hbWVzcGFjZRYCCAAAAGtleV90eXBlFgIKAAAAcHVibGljX2tleRACAhUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABQACwAAAAgAAAB0b2tlbl9pZB0ADQAAAG93bmVyX2FjY291bnQLCQAAAGFnZW50X3VyaRUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABYCDQAAAG1ldGFkYXRhX2hhc2gVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAATIAAAAAISAAAAZXh0ZXJuYWxfcmVmZXJlbmNlFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFAACAAAAEAAAAGNvbnRyYWN0X2FkZHJlc3MMBAAAAGtpbmQVAQAAAAQAAABDaXM4AQEAAAAUAAMAAAAJAAAAbmFtZXNwYWNlFgIIAAAAa2V5X3R5cGUWAgoAAABwdWJsaWNfa2V5EAICDAAAAGFnZW50X3dhbGxldBUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAAAsGAAAAc3RhdHVzFQIAAAAGAAAAQWN0aXZlAgcAAABSZXZva2VkAg0AAAByZWdpc3RlcmVkX2F0DQoAAAByZXZva2VkX2F0FQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAADREAAAByZXZvY2F0aW9uX3JlYXNvbhUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABYCEQAAAG9uX2NoYWluX21ldGFkYXRhEAIUAAIAAAADAAAAa2V5FgIFAAAAdmFsdWUQAgIVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAgcAAABhZ2VudE9mBh0AFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFAALAAAACAAAAHRva2VuX2lkHQANAAAAb3duZXJfYWNjb3VudAsJAAAAYWdlbnRfdXJpFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFgINAAAAbWV0YWRhdGFfaGFzaBUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABMgAAAAAhIAAABleHRlcm5hbF9yZWZlcmVuY2UVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAAUAAIAAAAQAAAAY29udHJhY3RfYWRkcmVzcwwEAAAAa2luZBUBAAAABAAAAENpczgBAQAAABQAAwAAAAkAAABuYW1lc3BhY2UWAggAAABrZXlfdHlwZRYCCgAAAHB1YmxpY19rZXkQAgIMAAAAYWdlbnRfd2FsbGV0FQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAACwYAAABzdGF0dXMVAgAAAAYAAABBY3RpdmUCBwAAAFJldm9rZWQCDQAAAHJlZ2lzdGVyZWRfYXQNCgAAAHJldm9rZWRfYXQVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAANEQAAAHJldm9jYXRpb25fcmVhc29uFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFgIRAAAAb25fY2hhaW5fbWV0YWRhdGEQAhQAAgAAAAMAAABrZXkWAgUAAAB2YWx1ZRACAhUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCQAAAGJhbGFuY2VPZgYQARQAAgAAAAgAAAB0b2tlbl9pZB0ABwAAAGFkZHJlc3MVAgAAAAcAAABBY2NvdW50AQEAAAALCAAAAENvbnRyYWN0AQEAAAAMEAEbJQAAABUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCAAAAGdldEFkbWluBRUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAAAsVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAg4AAABnZXRBZ2VudFdhbGxldAYdABUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAAAsVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAhMAAABnZXRBZ2VudFdhbGxldE5vbmNlBh0AFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAABRUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCwAAAGdldE1ldGFkYXRhBhQAAgAAAAgAAAB0b2tlbl9pZB0AAwAAAGtleRYCFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAEAICFQ4AAAALAAAAUGFyc2VQYXJhbXMCCQAAAExvZ0ZhaWxlZAINAAAAQWdlbnROb3RGb3VuZAIMAAAAVW5hdXRob3JpemVkAgwAAABBZ2VudFJldm9rZWQCFgAAAEV4dGVybmFsUmVmZXJlbmNlVGFrZW4CGAAAAEludmFsaWRFeHRlcm5hbFJlZmVyZW5jZQIPAAAASW52YWxpZE1ldGFkYXRhAgsAAABSZXNlcnZlZEtleQIXAAAASW52YWxpZEFnZW50V2FsbGV0UHJvb2YCCAAAAE5vdEFkbWluAg0AAABVcGdyYWRlRmFpbGVkAg8AAABJbnZhbGlkVHJhbnNmZXICEgAAAEludmFsaWRHZW5lc2lzSGFzaAIHAAAAbWlncmF0ZQMVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAgoAAABvcGVyYXRvck9mBhABFAACAAAABQAAAG93bmVyFQIAAAAHAAAAQWNjb3VudAEBAAAACwgAAABDb250cmFjdAEBAAAADAcAAABhZGRyZXNzFQIAAAAHAAAAQWNjb3VudAEBAAAACwgAAABDb250cmFjdAEBAAAADBABARUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCAAAAHJlZ2lzdGVyBhQABAAAAAkAAABhZ2VudF91cmkVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAAWAg0AAABtZXRhZGF0YV9oYXNoFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAEyAAAAACEgAAAGV4dGVybmFsX3JlZmVyZW5jZRUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABQAAgAAABAAAABjb250cmFjdF9hZGRyZXNzDAQAAABraW5kFQEAAAAEAAAAQ2lzOAEBAAAAFAADAAAACQAAAG5hbWVzcGFjZRYCCAAAAGtleV90eXBlFgIKAAAAcHVibGljX2tleRACAhAAAABpbml0aWFsX21ldGFkYXRhEAIUAAIAAAADAAAAa2V5FgIFAAAAdmFsdWUQAgIdABUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCBgAAAHJldm9rZQQUAAIAAAAIAAAAdG9rZW5faWQdAAYAAAByZWFzb24VAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAAWAhUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCwAAAHNldEFnZW50VVJJBBQAAwAAAAgAAAB0b2tlbl9pZB0ACQAAAGFnZW50X3VyaRUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABYCDQAAAG1ldGFkYXRhX2hhc2gVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAATIAAAAAIVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAg4AAABzZXRBZ2VudFdhbGxldAQUAAQAAAAIAAAAdG9rZW5faWQdAAoAAABuZXdfd2FsbGV0CwgAAABkZWFkbGluZQ0JAAAAc2lnbmF0dXJlEAICFQ4AAAALAAAAUGFyc2VQYXJhbXMCCQAAAExvZ0ZhaWxlZAINAAAAQWdlbnROb3RGb3VuZAIMAAAAVW5hdXRob3JpemVkAgwAAABBZ2VudFJldm9rZWQCFgAAAEV4dGVybmFsUmVmZXJlbmNlVGFrZW4CGAAAAEludmFsaWRFeHRlcm5hbFJlZmVyZW5jZQIPAAAASW52YWxpZE1ldGFkYXRhAgsAAABSZXNlcnZlZEtleQIXAAAASW52YWxpZEFnZW50V2FsbGV0UHJvb2YCCAAAAE5vdEFkbWluAg0AAABVcGdyYWRlRmFpbGVkAg8AAABJbnZhbGlkVHJhbnNmZXICEgAAAEludmFsaWRHZW5lc2lzSGFzaAIUAAAAc2V0RXh0ZXJuYWxSZWZlcmVuY2UEFAACAAAACAAAAHRva2VuX2lkHQASAAAAZXh0ZXJuYWxfcmVmZXJlbmNlFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFAACAAAAEAAAAGNvbnRyYWN0X2FkZHJlc3MMBAAAAGtpbmQVAQAAAAQAAABDaXM4AQEAAAAUAAMAAAAJAAAAbmFtZXNwYWNlFgIIAAAAa2V5X3R5cGUWAgoAAABwdWJsaWNfa2V5EAICFQ4AAAALAAAAUGFyc2VQYXJhbXMCCQAAAExvZ0ZhaWxlZAINAAAAQWdlbnROb3RGb3VuZAIMAAAAVW5hdXRob3JpemVkAgwAAABBZ2VudFJldm9rZWQCFgAAAEV4dGVybmFsUmVmZXJlbmNlVGFrZW4CGAAAAEludmFsaWRFeHRlcm5hbFJlZmVyZW5jZQIPAAAASW52YWxpZE1ldGFkYXRhAgsAAABSZXNlcnZlZEtleQIXAAAASW52YWxpZEFnZW50V2FsbGV0UHJvb2YCCAAAAE5vdEFkbWluAg0AAABVcGdyYWRlRmFpbGVkAg8AAABJbnZhbGlkVHJhbnNmZXICEgAAAEludmFsaWRHZW5lc2lzSGFzaAIVAAAAc2V0RXh0ZXJuYWxSZWdpc3RyaWVzBBQAAQAAAA0AAABjaXM4X2NvbnRyYWN0DBUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCwAAAHNldE1ldGFkYXRhBBQAAwAAAAgAAAB0b2tlbl9pZB0AAwAAAGtleRYCBQAAAHZhbHVlEAICFQ4AAAALAAAAUGFyc2VQYXJhbXMCCQAAAExvZ0ZhaWxlZAINAAAAQWdlbnROb3RGb3VuZAIMAAAAVW5hdXRob3JpemVkAgwAAABBZ2VudFJldm9rZWQCFgAAAEV4dGVybmFsUmVmZXJlbmNlVGFrZW4CGAAAAEludmFsaWRFeHRlcm5hbFJlZmVyZW5jZQIPAAAASW52YWxpZE1ldGFkYXRhAgsAAABSZXNlcnZlZEtleQIXAAAASW52YWxpZEFnZW50V2FsbGV0UHJvb2YCCAAAAE5vdEFkbWluAg0AAABVcGdyYWRlRmFpbGVkAg8AAABJbnZhbGlkVHJhbnNmZXICEgAAAEludmFsaWRHZW5lc2lzSGFzaAIIAAAAc3VwcG9ydHMGEAEWABABFQMAAAAJAAAATm9TdXBwb3J0AgcAAABTdXBwb3J0AgkAAABTdXBwb3J0QnkBAQAAABAADBUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCDQAAAHRva2VuTWV0YWRhdGEGEAEdABABFAACAAAAAwAAAHVybBYBBAAAAGhhc2gVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAAeIAAAABUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCCAAAAHRyYW5zZmVyBBABFAAFAAAACAAAAHRva2VuX2lkHQAGAAAAYW1vdW50GyUAAAAEAAAAZnJvbRUCAAAABwAAAEFjY291bnQBAQAAAAsIAAAAQ29udHJhY3QBAQAAAAwCAAAAdG8VAgAAAAcAAABBY2NvdW50AQEAAAALCAAAAENvbnRyYWN0AQIAAAAMFgEEAAAAZGF0YR0BFQ4AAAALAAAAUGFyc2VQYXJhbXMCCQAAAExvZ0ZhaWxlZAINAAAAQWdlbnROb3RGb3VuZAIMAAAAVW5hdXRob3JpemVkAgwAAABBZ2VudFJldm9rZWQCFgAAAEV4dGVybmFsUmVmZXJlbmNlVGFrZW4CGAAAAEludmFsaWRFeHRlcm5hbFJlZmVyZW5jZQIPAAAASW52YWxpZE1ldGFkYXRhAgsAAABSZXNlcnZlZEtleQIXAAAASW52YWxpZEFnZW50V2FsbGV0UHJvb2YCCAAAAE5vdEFkbWluAg0AAABVcGdyYWRlRmFpbGVkAg8AAABJbnZhbGlkVHJhbnNmZXICEgAAAEludmFsaWRHZW5lc2lzSGFzaAINAAAAdHJhbnNmZXJBZG1pbgQUAAEAAAAJAAAAbmV3X2FkbWluFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAACxUOAAAACwAAAFBhcnNlUGFyYW1zAgkAAABMb2dGYWlsZWQCDQAAAEFnZW50Tm90Rm91bmQCDAAAAFVuYXV0aG9yaXplZAIMAAAAQWdlbnRSZXZva2VkAhYAAABFeHRlcm5hbFJlZmVyZW5jZVRha2VuAhgAAABJbnZhbGlkRXh0ZXJuYWxSZWZlcmVuY2UCDwAAAEludmFsaWRNZXRhZGF0YQILAAAAUmVzZXJ2ZWRLZXkCFwAAAEludmFsaWRBZ2VudFdhbGxldFByb29mAggAAABOb3RBZG1pbgINAAAAVXBncmFkZUZhaWxlZAIPAAAASW52YWxpZFRyYW5zZmVyAhIAAABJbnZhbGlkR2VuZXNpc0hhc2gCDgAAAHVwZGF0ZU9wZXJhdG9yBBABFAACAAAABgAAAHVwZGF0ZRUCAAAABgAAAFJlbW92ZQIDAAAAQWRkAggAAABvcGVyYXRvchUCAAAABwAAAEFjY291bnQBAQAAAAsIAAAAQ29udHJhY3QBAQAAAAwVDgAAAAsAAABQYXJzZVBhcmFtcwIJAAAATG9nRmFpbGVkAg0AAABBZ2VudE5vdEZvdW5kAgwAAABVbmF1dGhvcml6ZWQCDAAAAEFnZW50UmV2b2tlZAIWAAAARXh0ZXJuYWxSZWZlcmVuY2VUYWtlbgIYAAAASW52YWxpZEV4dGVybmFsUmVmZXJlbmNlAg8AAABJbnZhbGlkTWV0YWRhdGECCwAAAFJlc2VydmVkS2V5AhcAAABJbnZhbGlkQWdlbnRXYWxsZXRQcm9vZgIIAAAATm90QWRtaW4CDQAAAFVwZ3JhZGVGYWlsZWQCDwAAAEludmFsaWRUcmFuc2ZlcgISAAAASW52YWxpZEdlbmVzaXNIYXNoAgcAAAB1cGdyYWRlBBQAAgAAAAoAAABuZXdfbW9kdWxlHiAAAAAHAAAAbWlncmF0ZRUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAAA8WAR0BFQ4AAAALAAAAUGFyc2VQYXJhbXMCCQAAAExvZ0ZhaWxlZAINAAAAQWdlbnROb3RGb3VuZAIMAAAAVW5hdXRob3JpemVkAgwAAABBZ2VudFJldm9rZWQCFgAAAEV4dGVybmFsUmVmZXJlbmNlVGFrZW4CGAAAAEludmFsaWRFeHRlcm5hbFJlZmVyZW5jZQIPAAAASW52YWxpZE1ldGFkYXRhAgsAAABSZXNlcnZlZEtleQIXAAAASW52YWxpZEFnZW50V2FsbGV0UHJvb2YCCAAAAE5vdEFkbWluAg0AAABVcGdyYWRlRmFpbGVkAg8AAABJbnZhbGlkVHJhbnNmZXICEgAAAEludmFsaWRHZW5lc2lzSGFzaAIBHw0AAADwCgAAAFJlZ2lzdGVyZWQBAQAAABQABgAAAAgAAAB0b2tlbl9pZB0ADQAAAG93bmVyX2FjY291bnQLCQAAAGFnZW50X3VyaRUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABYCDQAAAG1ldGFkYXRhX2hhc2gVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAATIAAAAAISAAAAZXh0ZXJuYWxfcmVmZXJlbmNlFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFAACAAAAEAAAAGNvbnRyYWN0X2FkZHJlc3MMBAAAAGtpbmQVAQAAAAQAAABDaXM4AQEAAAAUAAMAAAAJAAAAbmFtZXNwYWNlFgIIAAAAa2V5X3R5cGUWAgoAAABwdWJsaWNfa2V5EAICDQAAAHJlZ2lzdGVyZWRfYXQN8QoAAABVUklVcGRhdGVkAQEAAAAUAAQAAAAIAAAAdG9rZW5faWQdAAkAAABhZ2VudF91cmkVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAAWAg0AAABtZXRhZGF0YV9oYXNoFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAEyAAAAACCgAAAHVwZGF0ZWRfYXQN8hQAAABFeHRlcm5hbFJlZmVyZW5jZVNldAEBAAAAFAADAAAACAAAAHRva2VuX2lkHQASAAAAZXh0ZXJuYWxfcmVmZXJlbmNlFQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAAFAACAAAAEAAAAGNvbnRyYWN0X2FkZHJlc3MMBAAAAGtpbmQVAQAAAAQAAABDaXM4AQEAAAAUAAMAAAAJAAAAbmFtZXNwYWNlFgIIAAAAa2V5X3R5cGUWAgoAAABwdWJsaWNfa2V5EAICCgAAAHVwZGF0ZWRfYXQN8wsAAABNZXRhZGF0YVNldAEBAAAAFAAEAAAACAAAAHRva2VuX2lkHQADAAAAa2V5FgIFAAAAdmFsdWUQAgIKAAAAdXBkYXRlZF9hdA30BwAAAFJldm9rZWQBAQAAABQABAAAAAgAAAB0b2tlbl9pZB0ADQAAAG93bmVyX2FjY291bnQLBgAAAHJlYXNvbhUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAABYCCgAAAHJldm9rZWRfYXQN9Q4AAABBZ2VudFdhbGxldFNldAEBAAAAFAADAAAACAAAAHRva2VuX2lkHQAKAAAAbmV3X3dhbGxldBUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAAAsKAAAAdXBkYXRlZF9hdA33EAAAAEFkbWluVHJhbnNmZXJyZWQBAQAAABQAAwAAAAgAAABwcmV2aW91cxUCAAAABAAAAE5vbmUCBAAAAFNvbWUBAQAAAAsDAAAAbmV3FQIAAAAEAAAATm9uZQIEAAAAU29tZQEBAAAACwoAAAB1cGRhdGVkX2F0DfgZAAAARXh0ZXJuYWxSZWdpc3RyaWVzVXBkYXRlZAEBAAAAFAACAAAAFgAAAHByZXZpb3VzX2NpczhfY29udHJhY3QMEQAAAG5ld19jaXM4X2NvbnRyYWN0DPsNAAAAVG9rZW5NZXRhZGF0YQACAAAACAAAAHRva2VuX2lkHQAMAAAAbWV0YWRhdGFfdXJsFAACAAAAAwAAAHVybBYBBAAAAGhhc2gVAgAAAAQAAABOb25lAgQAAABTb21lAQEAAAAeIAAAAPwOAAAAVXBkYXRlT3BlcmF0b3IAAwAAAAYAAAB1cGRhdGUVAgAAAAYAAABSZW1vdmUCAwAAAEFkZAIFAAAAb3duZXIVAgAAAAcAAABBY2NvdW50AQEAAAALCAAAAENvbnRyYWN0AQEAAAAMCAAAAG9wZXJhdG9yFQIAAAAHAAAAQWNjb3VudAEBAAAACwgAAABDb250cmFjdAEBAAAADP0EAAAAQnVybgADAAAACAAAAHRva2VuX2lkHQAGAAAAYW1vdW50GyUAAAAFAAAAb3duZXIVAgAAAAcAAABBY2NvdW50AQEAAAALCAAAAENvbnRyYWN0AQEAAAAM/gQAAABNaW50AAMAAAAIAAAAdG9rZW5faWQdAAYAAABhbW91bnQbJQAAAAUAAABvd25lchUCAAAABwAAAEFjY291bnQBAQAAAAsIAAAAQ29udHJhY3QBAQAAAAz/CAAAAFRyYW5zZmVyAAQAAAAIAAAAdG9rZW5faWQdAAYAAABhbW91bnQbJQAAAAQAAABmcm9tFQIAAAAHAAAAQWNjb3VudAEBAAAACwgAAABDb250cmFjdAEBAAAADAIAAAB0bxUCAAAABwAAAEFjY291bnQBAQAAAAsIAAAAQ29udHJhY3QBAQAAAAw=';
+
+const $ = (id) => document.getElementById(id);
+const selfcheckEl = $('selfcheck');
+const connectBtn = $('connectBtn');
+const connectStatus = $('connectStatus');
+const signBtn = $('signBtn');
+const signStatus = $('signStatus');
+
+let sdk = null;
+let helpers = null;
+let provider = null;
+let account = null;
+let selfcheckOk = false;
+
+function fatalSdk(msg) {
+  selfcheckEl.innerHTML = '<span class="bad">SDK failed to load.</span> ' + msg +
+    ' Nothing can be signed from this page right now — check your connection and reload.';
+  connectStatus.textContent = 'Wallet connection unavailable: the SDK did not load.';
+}
+
+async function loadSdk() {
+  try {
+    sdk = await import('@concordium/web-sdk');
+    helpers = await import('@concordium/browser-wallet-api-helpers');
+    return;
+  } catch (e) { /* fall through to the fallback CDN */ }
+  try {
+    sdk = await import('https://cdn.jsdelivr.net/npm/@concordium/web-sdk@12.1.0/+esm');
+    helpers = await import('https://cdn.jsdelivr.net/npm/@concordium/browser-wallet-api-helpers@3.3.0/+esm');
+  } catch (e) {
+    fatalSdk('Both CDN sources (esm.sh and jsDelivr) failed.');
+    throw e;
+  }
+}
+
+function b64ToBuffer(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function selfCheck() {
+  try {
+    const param = sdk.serializeUpdateContractParameters(
+      sdk.ContractName.fromString('CIS-8004'),
+      sdk.EntrypointName.fromString('setAgentURI'),
+      PARAMETER_JSON,
+      b64ToBuffer(MODULE_SCHEMA_B64),
+    );
+    const hex = [...new Uint8Array(param.buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (hex !== EXPECTED_PARAMETER_HEX) {
+      selfcheckEl.innerHTML = '<span class="bad">Self-check FAILED:</span> the parameter this page builds (' +
+        hex.slice(0, 24) + '…) does not match the registry service payload. The sign button stays disabled.';
+      return;
+    }
+    selfcheckOk = true;
+    selfcheckEl.innerHTML = '<span class="good">Self-check passed:</span> the call built on this page serializes ' +
+      'byte-identically to the Concordium Agent Registry service payload (' + EXPECTED_PARAMETER_HEX.length / 2 + ' bytes).';
+    connectBtn.disabled = false;
+    connectStatus.textContent = 'Ready — connect the wallet.';
+  } catch (e) {
+    selfcheckEl.innerHTML = '<span class="bad">Self-check could not run:</span> ' + (e && e.message ? e.message : String(e)) +
+      ' The sign button stays disabled.';
+  }
+}
+
+function refreshSignButton() {
+  const chainOk = window.__chainOk === true;
+  if (account && account !== OWNER_ACCOUNT) {
+    signBtn.disabled = true;
+    signStatus.innerHTML = '<span class="warn">Connected account is not the owner of token 1455.</span> ' +
+      'Only ' + OWNER_ACCOUNT + ' can re-pin this agent — switch accounts in the wallet.';
+    return;
+  }
+  if (account && !chainOk) {
+    signBtn.disabled = true;
+    signStatus.innerHTML = '<span class="bad">Wallet is not on Concordium testnet.</span> Switch the wallet to testnet — this page will never submit on mainnet.';
+    return;
+  }
+  signBtn.disabled = !(selfcheckOk && account === OWNER_ACCOUNT && chainOk);
+  signStatus.textContent = signBtn.disabled
+    ? 'Connect the owner account first.'
+    : 'Ready. One wallet confirmation will submit the re-pin.';
+}
+
+async function checkChain() {
+  window.__chainOk = false;
+  if (!provider || typeof provider.getSelectedChain !== 'function') {
+    $('chain').textContent = 'unknown (wallet did not report a chain) — submission blocked';
+    return;
+  }
+  try {
+    const chain = await provider.getSelectedChain();
+    $('chain').textContent = chain || 'unknown';
+    window.__chainOk = typeof chain === 'string' && chain.toLowerCase().startsWith(TESTNET_GENESIS.slice(0, 16));
+    if (!window.__chainOk) {
+      connectStatus.innerHTML = '<span class="bad">This wallet is not on testnet.</span> Switch networks in the wallet, then reconnect.';
+    }
+  } catch (e) {
+    $('chain').textContent = 'could not be read — submission blocked';
+  }
+}
+
+async function connect() {
+  connectStatus.textContent = 'Looking for the Concordium Wallet for Web…';
+  try {
+    provider = await helpers.detectConcordiumProvider(10000);
+  } catch (e) {
+    connectStatus.innerHTML = '<span class="bad">Concordium Wallet for Web was not detected.</span> ' +
+      'Open this page in the browser where the testnet wallet extension is installed and unlocked, then try again.';
+    return;
+  }
+  try {
+    let accounts = [];
+    if (typeof provider.requestAccounts === 'function') {
+      accounts = await provider.requestAccounts();
+    } else if (typeof provider.connect === 'function') {
+      const a = await provider.connect();
+      accounts = a ? [a] : [];
+    }
+    if (typeof provider.getMostRecentlySelectedAccount === 'function') {
+      const selected = await provider.getMostRecentlySelectedAccount();
+      if (selected) accounts = [selected];
+    }
+    account = accounts && accounts.length ? accounts[0] : null;
+    if (!account) {
+      connectStatus.innerHTML = '<span class="warn">No account was shared.</span> Approve the connection in the wallet and select the owner account.';
+      return;
+    }
+    $('account').textContent = account;
+    connectStatus.innerHTML = account === OWNER_ACCOUNT
+      ? '<span class="good">Connected with the owner account.</span>'
+      : '<span class="warn">Connected, but this is not the owner account of token 1455.</span>';
+    await checkChain();
+    if (provider.on) {
+      provider.on('accountChanged', async (a) => { account = a || null; $('account').textContent = account || '—'; await checkChain(); refreshSignButton(); });
+      provider.on('chainChanged', async () => { await checkChain(); refreshSignButton(); });
+      provider.on('accountDisconnected', () => { account = null; $('account').textContent = '—'; refreshSignButton(); });
+    }
+    refreshSignButton();
+  } catch (e) {
+    connectStatus.innerHTML = '<span class="bad">Connection failed or was rejected:</span> ' + (e && e.message ? e.message : String(e));
+  }
+}
+
+async function pollVerification(txHash) {
+  const el = $('txResult');
+  for (let i = 0; i < 12; i++) {
+    await new Promise((r) => setTimeout(r, 20000));
+    try {
+      const res = await fetch(VERIFY_URL);
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data && (data.match === true || data.verified === true)) {
+        el.innerHTML += '<br><span class="good">Verified:</span> the registry service now reports the card hash matching on-chain. The re-pin is complete.';
+        return;
+      }
+      el.innerHTML = 'Transaction submitted: <span class="mono">' + txHash + '</span><br>' +
+        '<a href="' + EXPLORER_TX + txHash + '" target="_blank" rel="noopener">View on CCDScan testnet</a>' +
+        '<br>Waiting for the on-chain hash to update… (check ' + (i + 1) + ' of 12)';
+    } catch (e) {
+      el.innerHTML += '<br><span class="warn">Automatic verification could not run from this page</span> (the registry service did not answer a browser fetch). ' +
+        'Use the manual verification steps in the README — the transaction itself is unaffected.';
+      return;
+    }
+  }
+  el.innerHTML += '<br><span class="warn">Still not showing as matched after ~4 minutes.</span> Check the transaction on CCDScan and run the README verification steps.';
+}
+
+async function signAndSubmit() {
+  signBtn.disabled = true;
+  signStatus.textContent = 'Waiting for the wallet — review and confirm the transaction there.';
+  const payload = {
+    amount: sdk.CcdAmount.fromMicroCcd(0n),
+    address: sdk.ContractAddress.create(BigInt(CONTRACT_INDEX), BigInt(CONTRACT_SUBINDEX)),
+    receiveName: sdk.ReceiveName.fromString(RECEIVE_NAME),
+    maxContractExecutionEnergy: sdk.Energy.create(BigInt(MAX_ENERGY)),
+  };
+  const send = provider.sendTransaction || provider.signAndSendTransaction;
+  if (typeof send !== 'function') {
+    signStatus.innerHTML = '<span class="bad">This wallet does not expose a transaction-sending API.</span> Nothing was submitted.';
+    return;
+  }
+  try {
+    const txHash = await send.call(
+      provider,
+      account,
+      sdk.AccountTransactionType.Update,
+      payload,
+      PARAMETER_JSON,
+      { type: helpers.SchemaType.Module, value: MODULE_SCHEMA_B64 },
+    );
+    signStatus.innerHTML = '<span class="good">Submitted.</span> The wallet returned this transaction hash:';
+    $('txResult').innerHTML = 'Transaction submitted: <span class="mono">' + txHash + '</span><br>' +
+      '<a href="' + EXPLORER_TX + txHash + '" target="_blank" rel="noopener">View on CCDScan testnet</a>';
+    pollVerification(txHash);
+  } catch (e) {
+    signStatus.innerHTML = '<span class="bad">Not submitted:</span> ' + (e && e.message ? e.message : String(e)) +
+      ' — if you rejected it in the wallet, nothing happened on-chain and you can try again.';
+    refreshSignButton();
+  }
+}
+
+connectBtn.addEventListener('click', connect);
+signBtn.addEventListener('click', signAndSubmit);
+
+await loadSdk().catch(() => {});
+if (sdk && helpers) await selfCheck();
+</script>
+</body>
+</html>
