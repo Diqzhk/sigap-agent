@@ -27,8 +27,9 @@
 <script type="importmap">
 {
   "imports": {
-    "@concordium/web-sdk": "https://esm.sh/@concordium/web-sdk@12.1.0",
-    "@concordium/browser-wallet-api-helpers": "https://esm.sh/@concordium/browser-wallet-api-helpers@3.3.0"
+    "@concordium/web-sdk": "https://esm.sh/@concordium/web-sdk@12.1.0?bundle",
+    "@concordium/browser-wallet-api-helpers": "https://esm.sh/@concordium/browser-wallet-api-helpers@3.3.0?bundle",
+    "@concordium/wallet-connectors": "https://esm.sh/@concordium/wallet-connectors@0.10.0?external=@concordium/web-sdk,@concordium/browser-wallet-api-helpers"
   }
 }
 </script>
@@ -76,6 +77,8 @@
     <p>
       Use the <strong>Concordium Wallet for Web (testnet)</strong> — the same wallet that
       registered the agent — with the owner account selected.
+      No browser wallet? Use the <strong>WalletConnect</strong> card further below with the
+      Concordium mobile app instead — either connection can sign in Step 2.
     </p>
     <button id="connectBtn" disabled>Connect wallet</button>
     <p class="status" id="connectStatus">SDK not ready yet.</p>
@@ -91,13 +94,26 @@
   </div>
 
   <div class="card">
-    <h3>WalletConnect (mobile wallet)</h3>
-    <button disabled>Connect via WalletConnect — not enabled</button>
+    <h3>Step 1 (mobile) — connect the Concordium app via WalletConnect</h3>
     <p>
-      WalletConnect is <strong>not enabled</strong> on this page: it requires a WalletConnect
-      project ID, and none has been issued for this project. Use the browser wallet above —
-      it is the wallet that registered the agent.
+      On your phone: tap the button below, then pick <strong>Concordium Wallet
+      (Testnet)</strong> in the WalletConnect popup — it opens the Concordium app by
+      deep link. Approve the connection in the app, then come back to this page.
+      (On a computer, the popup shows a QR code to scan with the app instead.)
     </p>
+    <p>
+      The WalletConnect session is <strong>testnet-only by construction</strong>: this page
+      builds the connector for the testnet network only (chain
+      <span class="mono">ccd:testnet</span>), so it cannot open a mainnet session, and the
+      sign button below stays disabled unless the connected account is the owner.
+      WalletConnect runs on Concordium's own "Mobile Wallets" project ID, exported by the
+      official <span class="mono">@concordium/wallet-connectors</span> library for exactly
+      this purpose — no project account of yours is involved.
+    </p>
+    <button id="wcConnectBtn" disabled>Connect via WalletConnect (mobile app)</button>
+    <p class="status" id="wcStatus">SDK not ready yet.</p>
+    <p>WalletConnect account: <span class="mono" id="wcAccount">—</span></p>
+    <p>WalletConnect chain: <span class="mono" id="wcChain">—</span></p>
   </div>
 
   <p>
@@ -154,12 +170,22 @@ const connectBtn = $('connectBtn');
 const connectStatus = $('connectStatus');
 const signBtn = $('signBtn');
 const signStatus = $('signStatus');
+const wcConnectBtn = $('wcConnectBtn');
+const wcStatus = $('wcStatus');
 
 let sdk = null;
 let helpers = null;
 let provider = null;
 let account = null;
 let selfcheckOk = false;
+
+// WalletConnect state (mobile app path). The connector is built for TESTNET
+// only, so a session through it is on testnet by construction.
+let wc = null; // @concordium/wallet-connectors module
+let wcConnector = null;
+let wcConnection = null;
+let wcAccount = null;
+let activePath = null; // 'browser' | 'wc' — whichever connected most recently and passes the guards
 
 function fatalSdk(msg) {
   selfcheckEl.innerHTML = '<span class="bad">SDK failed to load.</span> ' + msg +
@@ -171,14 +197,28 @@ async function loadSdk() {
   try {
     sdk = await import('@concordium/web-sdk');
     helpers = await import('@concordium/browser-wallet-api-helpers');
-    return;
   } catch (e) { /* fall through to the fallback CDN */ }
+  if (!sdk || !helpers) {
+    try {
+      sdk = await import('https://esm.sh/@concordium/web-sdk@12.1.0?bundle');
+      helpers = await import('https://esm.sh/@concordium/browser-wallet-api-helpers@3.3.0?bundle');
+    } catch (e) {
+      fatalSdk('The Concordium SDK could not be loaded from esm.sh.');
+      throw e;
+    }
+  }
+  // WalletConnect support is loaded separately: if it fails, the browser
+  // wallet path above keeps working and only the mobile option is unavailable.
   try {
-    sdk = await import('https://cdn.jsdelivr.net/npm/@concordium/web-sdk@12.1.0/+esm');
-    helpers = await import('https://cdn.jsdelivr.net/npm/@concordium/browser-wallet-api-helpers@3.3.0/+esm');
-  } catch (e) {
-    fatalSdk('Both CDN sources (esm.sh and jsDelivr) failed.');
-    throw e;
+    wc = await import('@concordium/wallet-connectors');
+  } catch (e) { /* fall through to the direct-URL attempt */ }
+  if (!wc) {
+    try {
+      wc = await import('https://esm.sh/@concordium/wallet-connectors@0.10.0?external=@concordium/web-sdk,@concordium/browser-wallet-api-helpers');
+    } catch (e) {
+      wcStatus.innerHTML = '<span class="warn">WalletConnect library could not be loaded</span> ' +
+        '— the mobile option is unavailable right now; the browser wallet above still works.';
+    }
   }
 }
 
@@ -208,29 +248,56 @@ async function selfCheck() {
       'byte-identically to the Concordium Agent Registry service payload (' + EXPECTED_PARAMETER_HEX.length / 2 + ' bytes).';
     connectBtn.disabled = false;
     connectStatus.textContent = 'Ready — connect the wallet.';
+    if (wc) {
+      wcConnectBtn.disabled = false;
+      wcStatus.textContent = 'Ready — connect the mobile app.';
+    }
   } catch (e) {
     selfcheckEl.innerHTML = '<span class="bad">Self-check could not run:</span> ' + (e && e.message ? e.message : String(e)) +
       ' The sign button stays disabled.';
   }
 }
 
+function browserReady() {
+  return selfcheckOk && account === OWNER_ACCOUNT && window.__chainOk === true;
+}
+
+function wcReady() {
+  // The WalletConnect connector is constructed for TESTNET only, so the
+  // session chain is testnet by construction; the explicit chainId check
+  // below is belt-and-braces on top of that.
+  return selfcheckOk && !!wcConnection && wcAccount === OWNER_ACCOUNT && wcConnection.chainId === 'ccd:testnet';
+}
+
 function refreshSignButton() {
-  const chainOk = window.__chainOk === true;
+  const bReady = browserReady();
+  const wReady = wcReady();
+  if (bReady || wReady) {
+    if (activePath === 'wc' && !wReady) activePath = 'browser';
+    if (activePath === 'browser' && !bReady) activePath = 'wc';
+    if (!activePath) activePath = bReady ? 'browser' : 'wc';
+    signBtn.disabled = false;
+    signStatus.textContent = 'Ready. One confirmation in your ' +
+      (activePath === 'wc' ? 'Concordium mobile app' : 'browser wallet') + ' will submit the re-pin.';
+    return;
+  }
+  activePath = null;
+  signBtn.disabled = true;
   if (account && account !== OWNER_ACCOUNT) {
-    signBtn.disabled = true;
     signStatus.innerHTML = '<span class="warn">Connected account is not the owner of token 1455.</span> ' +
       'Only ' + OWNER_ACCOUNT + ' can re-pin this agent — switch accounts in the wallet.';
     return;
   }
-  if (account && !chainOk) {
-    signBtn.disabled = true;
+  if (account && window.__chainOk !== true) {
     signStatus.innerHTML = '<span class="bad">Wallet is not on Concordium testnet.</span> Switch the wallet to testnet — this page will never submit on mainnet.';
     return;
   }
-  signBtn.disabled = !(selfcheckOk && account === OWNER_ACCOUNT && chainOk);
-  signStatus.textContent = signBtn.disabled
-    ? 'Connect the owner account first.'
-    : 'Ready. One wallet confirmation will submit the re-pin.';
+  if (wcAccount && wcAccount !== OWNER_ACCOUNT) {
+    signStatus.innerHTML = '<span class="warn">WalletConnect account is not the owner of token 1455.</span> ' +
+      'Only ' + OWNER_ACCOUNT + ' can re-pin this agent — connect the app with the owner account.';
+    return;
+  }
+  signStatus.textContent = 'Connect the owner account first.';
 }
 
 async function checkChain() {
@@ -287,9 +354,88 @@ async function connect() {
       provider.on('chainChanged', async () => { await checkChain(); refreshSignButton(); });
       provider.on('accountDisconnected', () => { account = null; $('account').textContent = '—'; refreshSignButton(); });
     }
+    activePath = 'browser';
     refreshSignButton();
   } catch (e) {
     connectStatus.innerHTML = '<span class="bad">Connection failed or was rejected:</span> ' + (e && e.message ? e.message : String(e));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// WalletConnect (mobile app) path. Uses the official @concordium/wallet-
+// connectors WalletConnectConnector with Concordium's own "Mobile Wallets"
+// project ID (CONCORDIUM_WALLET_CONNECT_PROJECT_ID, exported by the library
+// for dApps that don't run their own WalletConnect Cloud project) and the
+// TESTNET network constant — sessions can only ever be on testnet.
+// ---------------------------------------------------------------------------
+const wcDelegate = {
+  onConnected() {},
+  onAccountChanged(connection, address) {
+    if (connection !== wcConnection) return;
+    wcAccount = address || null;
+    $('wcAccount').textContent = wcAccount || '—';
+    wcStatus.innerHTML = wcAccount === OWNER_ACCOUNT
+      ? '<span class="good">Connected with the owner account.</span>'
+      : '<span class="warn">Connected, but this is not the owner account of token 1455.</span>';
+    refreshSignButton();
+  },
+  onChainChanged() {
+    // The connector is pinned to the testnet network; there is no other
+    // chain a session from it can be on. Nothing to re-check here.
+  },
+  onDisconnected(connection) {
+    if (connection !== wcConnection) return;
+    wcConnection = null;
+    wcAccount = null;
+    $('wcAccount').textContent = '—';
+    $('wcChain').textContent = '—';
+    wcStatus.textContent = 'Disconnected. You can connect again.';
+    refreshSignButton();
+  },
+};
+
+async function connectWc() {
+  if (!wc) {
+    wcStatus.innerHTML = '<span class="bad">WalletConnect library is not loaded.</span> Reload the page and try again.';
+    return;
+  }
+  wcConnectBtn.disabled = true;
+  wcStatus.textContent = 'Opening WalletConnect — pick "Concordium Wallet (Testnet)" in the popup and approve the connection in the app, then come back here.';
+  try {
+    if (!wcConnector) {
+      wcConnector = await wc.WalletConnectConnector.create(
+        {
+          projectId: wc.CONCORDIUM_WALLET_CONNECT_PROJECT_ID,
+          metadata: {
+            name: 'SIGAP Agent — metadata re-pin',
+            description: 'Submits one CIS-8004.setAgentURI transaction re-pinning SIGAP Agent (token 1455) to its final agent card. Concordium testnet, 0 CCD.',
+            url: 'https://diqzhk.github.io/sigap-agent/signing/',
+            icons: [],
+          },
+        },
+        wcDelegate,
+        wc.TESTNET,
+      );
+    }
+    const connection = await wcConnector.connect();
+    if (!connection) {
+      wcStatus.innerHTML = '<span class="warn">Connection was cancelled.</span> Nothing was connected — tap the button to try again.';
+      return;
+    }
+    wcConnection = connection;
+    wcAccount = connection.getConnectedAccount();
+    $('wcAccount').textContent = wcAccount || '—';
+    $('wcChain').textContent = connection.chainId || '—';
+    wcStatus.innerHTML = wcAccount === OWNER_ACCOUNT
+      ? '<span class="good">Connected with the owner account on testnet.</span> Continue to Step 2 below.'
+      : '<span class="warn">Connected, but this is not the owner account of token 1455.</span> Only ' + OWNER_ACCOUNT + ' can re-pin this agent.';
+    activePath = 'wc';
+    refreshSignButton();
+  } catch (e) {
+    wcStatus.innerHTML = '<span class="bad">WalletConnect failed:</span> ' + (e && e.message ? e.message : String(e)) +
+      ' — if you declined in the app, nothing happened and you can try again.';
+  } finally {
+    wcConnectBtn.disabled = false;
   }
 }
 
@@ -319,27 +465,42 @@ async function pollVerification(txHash) {
 
 async function signAndSubmit() {
   signBtn.disabled = true;
-  signStatus.textContent = 'Waiting for the wallet — review and confirm the transaction there.';
   const payload = {
     amount: sdk.CcdAmount.fromMicroCcd(0n),
     address: sdk.ContractAddress.create(BigInt(CONTRACT_INDEX), BigInt(CONTRACT_SUBINDEX)),
     receiveName: sdk.ReceiveName.fromString(RECEIVE_NAME),
     maxContractExecutionEnergy: sdk.Energy.create(BigInt(MAX_ENERGY)),
   };
-  const send = provider.sendTransaction || provider.signAndSendTransaction;
-  if (typeof send !== 'function') {
-    signStatus.innerHTML = '<span class="bad">This wallet does not expose a transaction-sending API.</span> Nothing was submitted.';
-    return;
-  }
   try {
-    const txHash = await send.call(
-      provider,
-      account,
-      sdk.AccountTransactionType.Update,
-      payload,
-      PARAMETER_JSON,
-      { type: helpers.SchemaType.Module, value: MODULE_SCHEMA_B64 },
-    );
+    let txHash;
+    if (activePath === 'wc' && wcReady()) {
+      // WalletConnect path: the connector serializes PARAMETER_JSON with the
+      // module schema via the SDK's serializeUpdateContractParameters — the
+      // same serializer the Step 0 self-check just verified byte-for-byte
+      // against the registry service payload — and the mobile app submits.
+      signStatus.textContent = 'Request sent — open your Concordium app, review and approve the transaction there, then come back here.';
+      txHash = await wcConnection.signAndSendTransaction(
+        wcAccount,
+        sdk.AccountTransactionType.Update,
+        payload,
+        { parameters: PARAMETER_JSON, schema: wc.moduleSchemaFromBase64(MODULE_SCHEMA_B64) },
+      );
+    } else {
+      signStatus.textContent = 'Waiting for the wallet — review and confirm the transaction there.';
+      const send = provider.sendTransaction || provider.signAndSendTransaction;
+      if (typeof send !== 'function') {
+        signStatus.innerHTML = '<span class="bad">This wallet does not expose a transaction-sending API.</span> Nothing was submitted.';
+        return;
+      }
+      txHash = await send.call(
+        provider,
+        account,
+        sdk.AccountTransactionType.Update,
+        payload,
+        PARAMETER_JSON,
+        { type: helpers.SchemaType.Module, value: MODULE_SCHEMA_B64 },
+      );
+    }
     signStatus.innerHTML = '<span class="good">Submitted.</span> The wallet returned this transaction hash:';
     $('txResult').innerHTML = 'Transaction submitted: <span class="mono">' + txHash + '</span><br>' +
       '<a href="' + EXPLORER_TX + txHash + '" target="_blank" rel="noopener">View on CCDScan testnet</a>';
@@ -352,6 +513,7 @@ async function signAndSubmit() {
 }
 
 connectBtn.addEventListener('click', connect);
+wcConnectBtn.addEventListener('click', connectWc);
 signBtn.addEventListener('click', signAndSubmit);
 
 await loadSdk().catch(() => {});
